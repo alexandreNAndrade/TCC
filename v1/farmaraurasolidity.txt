@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract P2PMarket {
+    
+    struct Order {
+        address agent;
+        bool isSeller;
+        uint256 energyWh;
+        uint256 priceWei;
+        bool active;
+    }
+
+    Order[] public orderBook;
+    
+    event OrderSubmitted(uint256 indexed orderId, address indexed agent, bool isSeller, uint256 energyWh, uint256 priceWei);
+    event TradeExecuted(uint256 sellOrderId, uint256 buyOrderId, uint256 matchedEnergy, uint256 clearPrice);
+
+    // Recebe as ordens enviadas do C++ via JSON-RPC
+    function submitOrder(bool _isSeller, uint256 _energyWh, uint256 _priceWei) external {
+        orderBook.push(Order({
+            agent: msg.sender,
+            isSeller: _isSeller,
+            energyWh: _energyWh,
+            priceWei: _priceWei,
+            active: true
+        }));
+
+        emit OrderSubmitted(orderBook.length - 1, msg.sender, _isSeller, _energyWh, _priceWei);
+        
+        // Dispara o algoritmo de correspondência (matching engine)
+        matchOrders();
+    }
+
+    // Algoritmo simplificado de correspondência de ordens P2P
+    function matchOrders() internal {
+        uint256 totalOrders = orderBook.length;
+        
+        for (uint256 i = 0; i < totalOrders; i++) {
+            if (!orderBook[i].active || !orderBook[i].isSeller) continue;
+
+            for (uint256 j = 0; j < totalOrders; j++) {
+                if (!orderBook[j].active || orderBook[j].isSeller) continue;
+
+                // Condição de Match: Preço de compra >= Preço de venda
+                if (orderBook[j].priceWei >= orderBook[i].priceWei) {
+                    uint256 tradedEnergy = orderBook[i].energyWh < orderBook[j].energyWh ? 
+                                           orderBook[i].energyWh : orderBook[j].energyWh;
+
+                    uint256 clearPrice = (orderBook[i].priceWei + orderBook[j].priceWei) / 2;
+
+                    orderBook[i].energyWh -= tradedEnergy;
+                    orderBook[j].energyWh -= tradedEnergy;
+
+                    if (orderBook[i].energyWh == 0) orderBook[i].active = false;
+                    if (orderBook[j].energyWh == 0) orderBook[j].active = false;
+
+                    emit TradeExecuted(i, j, tradedEnergy, clearPrice);
+                    break;
+                }
+            }
+        }
+    }
+}
